@@ -9,9 +9,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,7 +18,7 @@ import org.robolectric.RuntimeEnvironment
 
 /**
  * What the endpoint's failures look like to the app, and that each one reaches the health state
- * with the kind the fallback and the banner act on.
+ * with the kind the banner acts on.
  */
 @RunWith(RobolectricTestRunner::class)
 class RemoteSttClientTest {
@@ -62,7 +60,7 @@ class RemoteSttClientTest {
         val success = result as RemoteSttResult.Success
         assertEquals(2, success.transcript.words.size)
         assertEquals(0.0000123, success.transcript.costUsd!!, 0.0)
-        assertFalse(health.isSuspended())
+        assertNull(health.alert.value)
     }
 
     @Test
@@ -73,7 +71,6 @@ class RemoteSttClientTest {
 
         assertEquals(RemoteSttFailureKind.OutOfFunds, failure.kind)
         assertEquals(402, failure.status)
-        assertTrue(health.isSuspended())
         assertEquals(RemoteSttFailureKind.OutOfFunds, health.alert.value?.kind)
     }
 
@@ -86,7 +83,7 @@ class RemoteSttClientTest {
         val failure = transcribe() as RemoteSttResult.Failed
 
         assertEquals(RemoteSttFailureKind.ModelUnavailable, failure.kind)
-        assertTrue(health.isSuspended())
+        assertEquals(RemoteSttFailureKind.ModelUnavailable, health.alert.value?.kind)
     }
 
     @Test
@@ -96,8 +93,8 @@ class RemoteSttClientTest {
         val failure = transcribe() as RemoteSttResult.Failed
 
         assertEquals(RemoteSttFailureKind.Network, failure.kind)
-        // One network failure is not enough: the engine has to be seen to be consistently down.
-        assertFalse(health.isSuspended())
+        // One network failure is not enough to alert: the service has to be seen to be down.
+        assertNull(health.alert.value)
     }
 
     @Test

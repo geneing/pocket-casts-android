@@ -35,9 +35,10 @@ sealed interface AsrOutcome {
     data object NotQueued : AsrOutcome
 
     /**
-     * The pass failed on the remote engine while the suspension tripped, so the episode has to be
-     * recognised on the device. [OnDeviceTranscriptGenerator.run] resets the analysis and starts it
-     * again there; this is never the outcome the caller sees.
+     * The pass failed on the remote engine for the last time this episode is offered to it, so it
+     * has to be recognised on the device. [OnDeviceTranscriptGenerator.run] resets the analysis,
+     * marks the transcript remote-exhausted, and starts it again there; this is never the outcome
+     * the caller sees.
      */
     data object RemoteFallback : AsrOutcome
 }
@@ -98,7 +99,12 @@ class OnDeviceTranscriptGenerator @Inject constructor(
             if (outcome != AsrOutcome.RemoteFallback) break
             // The cues the remote engine wrote are its own reading of the audio and cannot be
             // resumed by Parakeet, so the episode starts over rather than continuing mid-word.
+            // The reset zeroes the queue row's attempt count, so the spent remote budget is
+            // marked on the transcript itself: if the device pass does not finish in this run,
+            // the next run resumes on the device instead of uploading the episode again and
+            // discarding the device cues to do it.
             queue.resetAnalysis(episodeUuid)
+            transcriptStore.markRemoteExhausted(episodeUuid)
             allowRemoteFallback = false
         }
         outcome
@@ -107,6 +113,9 @@ class OnDeviceTranscriptGenerator @Inject constructor(
     /**
      * [allowRemoteFallback] is false on the pass that runs after a fallback: the first pass may
      * hand the episode to the device engine once, and a second fallback would only repeat it.
+     * A remote pass is retried while this episode's queue row attempts stay below
+     * [MAX_REMOTE_ATTEMPTS_PER_EPISODE]; reaching the limit marks the transcript
+     * remote-exhausted and falls back for this episode only, durably across runs.
      */
     private suspend fun runPass(
         episodeUuid: String,
@@ -143,7 +152,19 @@ class OnDeviceTranscriptGenerator @Inject constructor(
         }
         item = queue.asrItem(episodeUuid) ?: return AsrOutcome.NotQueued
 
-        when (val availability = transcriber.availability(podcast?.podcastLanguage)) {
+        val selector = transcriber as? SelectingEpisodeTranscriber
+        // A pass recognises on the device whatever the remote toggle says when this episode has
+        // already spent its remote attempts: either it fell back earlier in this run
+        // (allowRemoteFallback), or a previous run marked the transcript remote-exhausted before
+        // its fallback pass. The marker is read here, after any audio-change reset above, so new
+        // audio earns a fresh budget. Remote attempts are per episode, so nothing about this
+        // episode's failures may steer the next one.
+        val remoteExhausted = selector != null && transcriptStore.hasRemoteExhausted(episodeUuid)
+        val forceOnDevice = selector?.takeIf { !allowRemoteFallback || remoteExhausted }
+
+        val availability = forceOnDevice?.availabilityOnDevice(podcast?.podcastLanguage)
+            ?: transcriber.availability(podcast?.podcastLanguage)
+        when (availability) {
             TranscriptAvailability.Ready -> Unit
 
             TranscriptAvailability.ModelNeedsUnmeteredNetwork -> {
@@ -174,7 +195,7 @@ class OnDeviceTranscriptGenerator @Inject constructor(
         // One transcript is one engine's reading of the audio: the engine that wrote the stored
         // cues places words and times its own way, so a pass by another engine may not resume over
         // them. This is what a dev toggle and a remote fallback both land on.
-        val engineVersion = transcriber.version
+        val engineVersion = forceOnDevice?.onDeviceVersion ?: transcriber.version
         val storedEngine = transcriptStore.storedEngine(episodeUuid)
         if (storedEngine != null && storedEngine != engineVersion) {
             LogBuffer.i(
@@ -206,42 +227,45 @@ class OnDeviceTranscriptGenerator @Inject constructor(
         } ?: false
         if (!recorded) return AsrOutcome.NotQueued
 
-        // The engine is read before the pass, because the pass itself is what trips the suspension:
-        // a remote request that fails consistently leaves the remote engine unusable from then on,
-        // and this same pass can finish the episode on the device instead of retrying into a
-        // service that is down.
-        val selector = transcriber as? SelectingEpisodeTranscriber
-        val usedRemote = allowRemoteFallback && selector?.isRemoteActive() == true
+        val usedRemote = forceOnDevice == null && selector?.isRemoteActive() == true
 
-        val result = transcriber.transcribe(
-            request = TranscriptRequest(
-                episodeUuid = episodeUuid,
-                source = source,
-                durationMs = durationMs,
-                podcastLanguage = podcast?.podcastLanguage,
-                startMs = startMs,
-            ),
-            onModelProgress = onModelProgress,
-        ) { incoming ->
+        val request = TranscriptRequest(
+            episodeUuid = episodeUuid,
+            source = source,
+            durationMs = durationMs,
+            podcastLanguage = podcast?.podcastLanguage,
+            startMs = startMs,
+        )
+        val onPartialCues: suspend (List<TranscriptCue>) -> Unit = { incoming ->
             val merged = mergeCues(existing, incoming, resumeAtMs = startMs)
-            if (merged.size == existing.size && merged.lastOrNull() == existing.lastOrNull()) {
-                return@transcribe
-            }
-            writeGuard.ifCurrent(episodeUuid, generation) {
-                persist(episodeUuid, merged)
-                if (shouldWakeDetection(merged.size)) {
-                    queue.enqueueDetectionNow(episodeUuid)
+            if (merged.size != existing.size || merged.lastOrNull() != existing.lastOrNull()) {
+                writeGuard.ifCurrent(episodeUuid, generation) {
+                    persist(episodeUuid, merged)
+                    if (shouldWakeDetection(merged.size)) {
+                        queue.enqueueDetectionNow(episodeUuid)
+                    }
                 }
             }
         }
+        val result = forceOnDevice?.transcribeOnDevice(request, onModelProgress, onPartialCues)
+            ?: transcriber.transcribe(request, onModelProgress, onPartialCues)
 
-        if (usedRemote && result is TranscriptResult.Failed && selector.isRemoteSuspended() == true) {
-            // The remote engine is out for now, and the episode was asked to be recognised anyway.
-            LogBuffer.w(
-                TAG,
-                "Remote transcription failed for $episodeUuid, recognising it on device instead: ${result.message}",
-            )
-            return AsrOutcome.RemoteFallback
+        if (usedRemote && result is TranscriptResult.Failed) {
+            // Every episode gets its own remote attempts. The queue row's attempt count is this
+            // episode's, so reaching the limit here says nothing about the next episode: it will
+            // be offered to the API again. Only when this episode has failed enough times does
+            // it finish on the device, in this same run, instead of retrying the API into a
+            // service that keeps refusing it.
+            val attempts = item.attempts + 1
+            if (attempts >= MAX_REMOTE_ATTEMPTS_PER_EPISODE) {
+                LogBuffer.w(
+                    TAG,
+                    "Remote transcription failed $attempts time(s) for $episodeUuid, recognising it on device instead: ${result.message}",
+                )
+                return AsrOutcome.RemoteFallback
+            }
+            // Otherwise fall through to the Failed handling below: the row is marked failed with
+            // a retry time, and the worker moves on to the next episode.
         }
 
         return when (result) {
@@ -442,11 +466,14 @@ class OnDeviceTranscriptGenerator @Inject constructor(
         return result
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "OnDeviceTranscript"
         const val DEDUPE_WINDOW_MS = 250L
         const val COMPLETE_MARGIN_MS = 1_000L
         const val ASR_RETRY_DELAY_MS = 15 * 60_000L
+
+        /** Remote attempts one episode gets before it alone falls back to the device engine. */
+        const val MAX_REMOTE_ATTEMPTS_PER_EPISODE = 3
         const val DETECTION_BATCH_CUES = 12
         const val DETECTION_MAX_DELAY_MS = 60_000L
         const val REASON_METERED = "speech model needs an unmetered network"

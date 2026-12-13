@@ -11,11 +11,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Why one remote request failed, as the fallback and the banner treat it.
+ * Why one remote request failed, as the banner treats it.
  *
  * The split is not cosmetic: a model that is gone and an account with no credit will not fix
- * themselves, so they suspend the remote engine on their own, while a network or API refusal has to
- * repeat before the app decides the engine is down rather than that one request was unlucky.
+ * themselves, so one such failure is already consistent enough to alert on, while a network or
+ * API refusal has to repeat before the app decides the service is down rather than that one
+ * request was unlucky.
  */
 enum class RemoteSttFailureKind {
     /** OpenRouter no longer serves the model: retired, renamed, or no provider for it left. */
@@ -47,17 +48,19 @@ data class RemoteAsrAlert(
 )
 
 /**
- * Whether remote transcription is working, and what to tell the user when it is not.
+ * What to tell the user when remote transcription keeps failing.
  *
- * A failure that repeats — the same refusal on the next pass — suspends the remote engine, which is
- * what makes [SelectingEpisodeTranscriber] fall back to Parakeet and what raises [alert]. Both are
- * persisted, so a failure found by a background pass is still shown on the next launch, and a
- * suspended engine stays suspended across restarts instead of quietly retrying a service that is
- * known to be down. Only the user brings remote back: [resumeRemote] from the banner, which clears
- * the suspension and the alert together.
+ * Failures never take the remote engine away: every episode gets its own remote attempts, and
+ * after [au.com.shiftyjelly.pocketcasts.repositories.ads.text.OnDeviceTranscriptGenerator] has
+ * retried that episode enough times it falls back to Parakeet for that episode only. The next
+ * episode tries the API again, because the failure that stopped the last one — a dropped
+ * connection, a busy provider, an account that has since been topped up — may have nothing to do
+ * with it.
  *
- * Consecutive failures are counted in memory only: a restart is allowed one more attempt, which
- * costs a request and is the cheapest way for a fixed account or a recovered network to come back.
+ * What this class does instead is count consecutive failures and raise [alert] once they are
+ * consistent, so the user learns about a dead model or an empty account instead of only noticing
+ * slow transcripts. The alert is persisted, so a failure found by a background pass is still shown
+ * on the next launch; failures themselves are counted in memory only.
  */
 @Singleton
 class RemoteAsrHealth @Inject constructor(
@@ -68,27 +71,36 @@ class RemoteAsrHealth @Inject constructor(
     private val _alert = MutableStateFlow(readAlert())
     val alert: StateFlow<RemoteAsrAlert?> = _alert.asStateFlow()
 
-    @Volatile
-    private var suspended: Boolean = preferences.getBoolean(KEY_SUSPENDED, false)
+    init {
+        // Builds that suspended the engine persistently left this behind; it means nothing now
+        // that failures are handled per episode, so drop it rather than let it linger in prefs.
+        if (preferences.contains(KEY_SUSPENDED)) {
+            preferences.edit().remove(KEY_SUSPENDED).apply()
+        }
+    }
 
     /** Requests that failed in a row; a success means the engine works and resets the count. */
     private var consecutiveFailures = 0
 
-    fun isSuspended(): Boolean = suspended
+    /** The failure kind the user dismissed; it stays quiet until a request succeeds again. */
+    private var suppressedKind: RemoteSttFailureKind? = null
 
     /** One request went through, so the engine is working whatever happened before it. */
     @Synchronized
     fun recordSuccess() {
         consecutiveFailures = 0
+        suppressedKind = null
     }
 
     /**
-     * Records one failed request and suspends the remote engine once the failure is consistent:
-     * immediately for a kind that cannot fix itself, after [CONSISTENT_FAILURES] in a row otherwise.
+     * Records one failed request and raises [alert] once the failure is consistent: immediately
+     * for a kind that cannot fix itself, after [CONSISTENT_FAILURES] in a row otherwise. The
+     * engine itself is never suspended; the caller retries the episode, and only that episode
+     * falls back to the device.
      */
     @Synchronized
     fun recordFailure(kind: RemoteSttFailureKind, status: Int?, detail: String) {
-        if (suspended) return
+        if (kind == suppressedKind) return
         consecutiveFailures++
         val threshold = when (kind) {
             RemoteSttFailureKind.ModelUnavailable, RemoteSttFailureKind.OutOfFunds -> 1
@@ -98,9 +110,7 @@ class RemoteAsrHealth @Inject constructor(
             LogBuffer.w(TAG, "Remote transcription request failed ($kind, ${consecutiveFailures}x): $detail")
             return
         }
-        suspended = true
         preferences.edit()
-            .putBoolean(KEY_SUSPENDED, true)
             .putString(KEY_ALERT_KIND, kind.name)
             .putInt(KEY_ALERT_STATUS, status ?: NO_STATUS)
             .putString(KEY_ALERT_DETAIL, detail.take(DETAIL_CHARS))
@@ -115,15 +125,18 @@ class RemoteAsrHealth @Inject constructor(
         _alert.value = alert
         LogBuffer.w(
             TAG,
-            "Remote transcription suspended after $consecutiveFailures failure(s): $kind ${status ?: ""} $detail. " +
-                "Recognising on device until it is resumed.",
+            "Remote transcription is failing consistently after $consecutiveFailures failure(s): $kind ${status ?: ""} $detail.",
         )
     }
 
-    /** Hides the banner; the remote engine stays suspended until [resumeRemote]. */
+    /**
+     * Hides the banner and keeps that failure kind quiet until a request succeeds; remote
+     * attempts continue either way, per episode.
+     */
     @Synchronized
     fun dismiss() {
-        if (_alert.value == null) return
+        val current = _alert.value ?: return
+        suppressedKind = current.kind
         _alert.value = null
         preferences.edit()
             .remove(KEY_ALERT_KIND)
@@ -133,14 +146,14 @@ class RemoteAsrHealth @Inject constructor(
             .apply()
     }
 
-    /** Brings remote transcription back, forgetting both the suspension and the alert. */
+    /** Forgets the failure count and the alert, so the banner's retry starts clean. */
     @Synchronized
     fun resumeRemote() {
         consecutiveFailures = 0
-        suspended = false
+        suppressedKind = null
         _alert.value = null
         preferences.edit()
-            .putBoolean(KEY_SUSPENDED, false)
+            .remove(KEY_SUSPENDED)
             .remove(KEY_ALERT_KIND)
             .remove(KEY_ALERT_STATUS)
             .remove(KEY_ALERT_DETAIL)

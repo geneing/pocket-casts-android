@@ -45,6 +45,8 @@ class LocalTranscriptStore @Inject constructor(
 
     private fun costFile(episodeUuid: String): File = File(dir(), "$episodeUuid.cost")
 
+    private fun remoteExhaustedFile(episodeUuid: String): File = File(dir(), "$episodeUuid.remote-exhausted")
+
     fun localUrl(episodeUuid: String) = "$SCHEME$episodeUuid"
 
     suspend fun hasTranscript(episodeUuid: String): Boolean = withContext(Dispatchers.IO) { file(episodeUuid).exists() }
@@ -118,6 +120,26 @@ class LocalTranscriptStore @Inject constructor(
     }
 
     private fun passEngine(episodeUuid: String): String? = engineFile(episodeUuid).takeIf { it.exists() }?.readText()?.trim()?.takeIf { it.isNotBlank() }
+
+    /**
+     * Records that this episode has spent its remote attempts and fell back to the device.
+     *
+     * The marker lives beside the transcript rather than on the queue row because the fallback
+     * resets that row (attempts back to zero) before the device pass starts; written after that
+     * reset, it is what keeps the next worker run on the device instead of uploading the episode
+     * to the API again and discarding the device cues. Deleting the transcript deletes the
+     * marker, so a later reset for new audio earns a fresh set of remote attempts.
+     */
+    suspend fun markRemoteExhausted(episodeUuid: String) {
+        withContext(Dispatchers.IO) {
+            remoteExhaustedFile(episodeUuid).apply { parentFile?.mkdirs() }.writeText("")
+        }
+    }
+
+    /** True when this episode already fell back to the device after its remote attempts ran out. */
+    suspend fun hasRemoteExhausted(episodeUuid: String): Boolean = withContext(Dispatchers.IO) {
+        remoteExhaustedFile(episodeUuid).exists()
+    }
 
     /**
      * Records the engine version that recognised the whole episode, and the audio it recognised.
@@ -265,6 +287,7 @@ class LocalTranscriptStore @Inject constructor(
             audioFile(episodeUuid),
             engineFile(episodeUuid),
             costFile(episodeUuid),
+            remoteExhaustedFile(episodeUuid),
             File(target.parentFile, "${target.name}.tmp"),
             target,
         )

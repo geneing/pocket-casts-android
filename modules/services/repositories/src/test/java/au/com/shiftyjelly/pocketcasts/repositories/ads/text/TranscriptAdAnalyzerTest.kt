@@ -43,6 +43,7 @@ import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyBlocking
 import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
@@ -61,6 +62,7 @@ class TranscriptAdAnalyzerTest {
     private val adCueScoreDao: AdCueScoreDao = mock()
     private val classifier: JevAdClassifier = mock()
     private val transcriber: EpisodeTranscriber = mock()
+    private val selecting: SelectingEpisodeTranscriber = mock()
     private val transcriptStore: LocalTranscriptStore = mock()
     private val jevAdModelStore: JevAdModelStore = mock()
     private val queue: AdAnalysisQueue = mock()
@@ -323,6 +325,86 @@ class TranscriptAdAnalyzerTest {
         )
     }
 
+    @Test
+    fun `a remote failure below the episode limit retries remotely instead of falling back`() = runTest {
+        givenEpisode(audioFile())
+        givenQueued(detection = detectionItem(), asr = asrItem(complete = false, attempts = 0))
+        whenever(selecting.version).thenReturn(REMOTE_ENGINE)
+        whenever(selecting.availability("en")).thenReturn(TranscriptAvailability.Ready)
+        whenever(selecting.isRemoteActive()).thenReturn(true)
+        whenever(selecting.transcribe(any(), any(), any()))
+            .thenReturn(TranscriptResult.Failed("HTTP 402: Insufficient credits"))
+        whenever(transcriptStore.hasRemoteExhausted(EPISODE)).thenReturn(false)
+        whenever(transcriptStore.readCues(EPISODE)).thenReturn(emptyList())
+        whenever(transcriptStore.recognisedAudio(EPISODE)).thenReturn(null)
+        whenever(transcriptStore.hasTranscript(EPISODE)).thenReturn(false)
+
+        val outcome = generator(selecting).run(EPISODE)
+
+        assertEquals(AsrOutcome.Retry, outcome)
+        verifyBlocking(queue) { failAsr(EPISODE, "HTTP 402: Insufficient credits", 15 * 60_000L) }
+        verifyBlocking(selecting, never()) { transcribeOnDevice(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a remote failure at the episode limit falls back to the device for that episode`() = runTest {
+        givenEpisode(audioFile())
+        givenQueued(
+            detection = detectionItem(),
+            asr = asrItem(complete = false, attempts = OnDeviceTranscriptGenerator.MAX_REMOTE_ATTEMPTS_PER_EPISODE - 1),
+        )
+        whenever(selecting.version).thenReturn(REMOTE_ENGINE)
+        whenever(selecting.onDeviceVersion).thenReturn(ENGINE)
+        // The remote availability check refuses the second pass, so only the forced on-device
+        // availability check lets the fallback run; the first pass still has to be allowed.
+        whenever(selecting.availability("en")).thenReturn(TranscriptAvailability.Ready, TranscriptAvailability.EngineUnavailable)
+        whenever(selecting.availabilityOnDevice("en")).thenReturn(TranscriptAvailability.Ready)
+        whenever(selecting.isRemoteActive()).thenReturn(true)
+        whenever(selecting.transcribe(any(), any(), any()))
+            .thenReturn(TranscriptResult.Failed("HTTP 402: Insufficient credits"))
+        whenever(selecting.transcribeOnDevice(any(), any(), any()))
+            .thenReturn(TranscriptResult.Success(listOf(TranscriptCue(0, 10_000, "hello")), ENGINE))
+        whenever(transcriptStore.hasRemoteExhausted(EPISODE)).thenReturn(false)
+        whenever(transcriptStore.readCues(EPISODE)).thenReturn(emptyList())
+        whenever(transcriptStore.recognisedAudio(EPISODE)).thenReturn(null)
+        whenever(transcriptStore.hasTranscript(EPISODE)).thenReturn(false)
+
+        val outcome = generator(selecting).run(EPISODE)
+
+        assertEquals(AsrOutcome.Completed, outcome)
+        verifyBlocking(queue) { resetAnalysis(EPISODE) }
+        verifyBlocking(selecting) { transcribeOnDevice(any(), any(), any()) }
+        verifyBlocking(queue) { completeAsr(EPISODE, 10_000L) }
+        verifyBlocking(queue, never()) { failAsr(any(), any(), any()) }
+    }
+
+    @Test
+    fun `an episode marked remote-exhausted resumes on the device without asking the API again`() = runTest {
+        givenEpisode(audioFile())
+        givenQueued(detection = detectionItem(), asr = asrItem(complete = false, attempts = 0))
+        val partial = TranscriptCue(0, 10_000, "partial")
+        whenever(selecting.version).thenReturn(REMOTE_ENGINE)
+        whenever(selecting.onDeviceVersion).thenReturn(ENGINE)
+        whenever(selecting.availability("en")).thenReturn(TranscriptAvailability.EngineUnavailable)
+        whenever(selecting.availabilityOnDevice("en")).thenReturn(TranscriptAvailability.Ready)
+        whenever(selecting.isRemoteActive()).thenReturn(true)
+        whenever(selecting.transcribeOnDevice(any(), any(), any()))
+            .thenReturn(TranscriptResult.Success(listOf(partial, TranscriptCue(10_000, 20_000, "rest")), ENGINE))
+        whenever(transcriptStore.hasRemoteExhausted(EPISODE)).thenReturn(true)
+        whenever(transcriptStore.storedEngine(EPISODE)).thenReturn(ENGINE)
+        whenever(transcriptStore.readCues(EPISODE)).thenReturn(listOf(partial))
+        whenever(transcriptStore.recognisedAudio(EPISODE)).thenReturn(null)
+        whenever(transcriptStore.hasTranscript(EPISODE)).thenReturn(false)
+
+        val outcome = generator(selecting).run(EPISODE)
+
+        assertEquals(AsrOutcome.Completed, outcome)
+        verifyBlocking(selecting, never()) { transcribe(any(), any(), any()) }
+        verifyBlocking(selecting) { transcribeOnDevice(any(), any(), any()) }
+        verifyBlocking(queue, never()) { resetAnalysis(any()) }
+        verifyBlocking(queue) { completeAsr(EPISODE, 20_000L) }
+    }
+
     private fun audioFile(): File = folder.newFile("episode.mp3").apply { writeBytes(ByteArray(1_024)) }
 
     private suspend fun givenEpisode(audio: File) {
@@ -350,11 +432,14 @@ class TranscriptAdAnalyzerTest {
 
     private fun detectionItem() = AdDetectionQueueItem(episodeUuid = EPISODE, enqueuedAt = 0L)
 
-    private fun asrItem(complete: Boolean) = AsrQueueItem(
+    private fun asrItem(complete: Boolean) = asrItem(complete, attempts = 0)
+
+    private fun asrItem(complete: Boolean, attempts: Int) = AsrQueueItem(
         episodeUuid = EPISODE,
         enqueuedAt = 0L,
         processedUntilMs = if (complete) 3_600_000L else 0L,
         isComplete = complete,
+        attempts = attempts,
     )
 
     private fun analyzer() = TranscriptAdAnalyzer(
@@ -372,7 +457,7 @@ class TranscriptAdAnalyzerTest {
         database = database,
     )
 
-    private fun generator() = OnDeviceTranscriptGenerator(
+    private fun generator(transcriber: EpisodeTranscriber = this.transcriber) = OnDeviceTranscriptGenerator(
         episodeManager = episodeManager,
         podcastManager = podcastManager,
         transcriber = transcriber,
@@ -385,5 +470,6 @@ class TranscriptAdAnalyzerTest {
     private companion object {
         const val EPISODE = "episode-uuid"
         const val ENGINE = "parakeet-tdt-0.6b-v3/i8-5s-stateful/litertlm-1.2.3/cues1"
+        const val REMOTE_ENGINE = "remote-nemotron/nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b/600s/copy/v2"
     }
 }

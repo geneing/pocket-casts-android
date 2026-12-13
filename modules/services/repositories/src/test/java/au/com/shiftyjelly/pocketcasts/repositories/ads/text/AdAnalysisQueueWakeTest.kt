@@ -50,7 +50,7 @@ class AdAnalysisQueueWakeTest {
 
         queue.deferUntilAudio("episode")
 
-        verify(dao).markFailure(eq("episode"), any(), eq("waiting for the episode's audio"))
+        verify(dao).defer(eq("episode"), any(), eq("waiting for the episode's audio"))
         verify(dao).wakeWaitingForAudio(eq("episode"), any(), eq("waiting for the episode's audio"))
     }
 }

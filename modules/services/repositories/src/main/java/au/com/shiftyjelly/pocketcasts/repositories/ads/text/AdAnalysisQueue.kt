@@ -279,7 +279,7 @@ class AdAnalysisQueue @Inject constructor(
     }
 
     suspend fun deferAsr(episodeUuid: String, reason: String) {
-        asrQueueDao.markFailure(episodeUuid, System.currentTimeMillis() + DEFERRED_RETRY_MS, reason)
+        asrQueueDao.defer(episodeUuid, System.currentTimeMillis() + DEFERRED_RETRY_MS, reason)
     }
 
     /**
@@ -290,7 +290,7 @@ class AdAnalysisQueue @Inject constructor(
      * so a long download costs nothing and a short one is recognised as soon as it lands.
      */
     suspend fun deferUntilAudio(episodeUuid: String) {
-        asrQueueDao.markFailure(episodeUuid, System.currentTimeMillis() + WAITING_FOR_AUDIO_RETRY_MS, REASON_WAITING_FOR_AUDIO)
+        asrQueueDao.defer(episodeUuid, System.currentTimeMillis() + WAITING_FOR_AUDIO_RETRY_MS, REASON_WAITING_FOR_AUDIO)
         // The download may have completed just before the waiting state was written.
         wakeIfAudioArrived(episodeUuid)
     }

@@ -4,7 +4,6 @@ import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,72 +20,76 @@ class RemoteAsrHealthTest {
     }
 
     @Test
-    fun `one network failure does not suspend the engine`() {
+    fun `one network failure does not raise the banner`() {
         val health = RemoteAsrHealth(context)
 
         health.recordFailure(RemoteSttFailureKind.Network, null, "could not reach OpenRouter")
 
-        assertFalse(health.isSuspended())
         assertNull(health.alert.value)
     }
 
     @Test
-    fun `two network failures in a row suspend it and raise the banner`() {
+    fun `two network failures in a row raise the banner`() {
         val health = RemoteAsrHealth(context)
 
         health.recordFailure(RemoteSttFailureKind.Network, null, "could not reach OpenRouter")
         health.recordFailure(RemoteSttFailureKind.Network, null, "could not reach OpenRouter")
 
-        assertTrue(health.isSuspended())
         assertEquals(RemoteSttFailureKind.Network, health.alert.value?.kind)
     }
 
     @Test
-    fun `a success between failures keeps remote transcription working`() {
+    fun `a success between failures keeps the banner down`() {
         val health = RemoteAsrHealth(context)
 
         health.recordFailure(RemoteSttFailureKind.Network, null, "timeout")
         health.recordSuccess()
         health.recordFailure(RemoteSttFailureKind.Network, null, "timeout")
 
-        assertFalse(health.isSuspended())
+        assertNull(health.alert.value)
     }
 
     @Test
-    fun `a retired model suspends the engine on the first failure`() {
+    fun `a retired model raises the banner on the first failure`() {
         val health = RemoteAsrHealth(context)
 
         health.recordFailure(RemoteSttFailureKind.ModelUnavailable, 404, "No endpoints found for model")
 
-        assertTrue(health.isSuspended())
         assertEquals(RemoteSttFailureKind.ModelUnavailable, health.alert.value?.kind)
         assertEquals(404, health.alert.value?.status)
     }
 
     @Test
-    fun `an empty account suspends the engine on the first failure`() {
+    fun `an empty account raises the banner on the first failure`() {
         val health = RemoteAsrHealth(context)
 
         health.recordFailure(RemoteSttFailureKind.OutOfFunds, 402, "Insufficient credits")
 
-        assertTrue(health.isSuspended())
         assertEquals(RemoteSttFailureKind.OutOfFunds, health.alert.value?.kind)
     }
 
     @Test
-    fun `the suspension and the banner survive a restart`() {
+    fun `the banner survives a restart`() {
         RemoteAsrHealth(context).recordFailure(RemoteSttFailureKind.OutOfFunds, 402, "Insufficient credits")
 
         val restarted = RemoteAsrHealth(context)
 
-        assertTrue(restarted.isSuspended())
         assertEquals(RemoteSttFailureKind.OutOfFunds, restarted.alert.value?.kind)
         assertEquals(402, restarted.alert.value?.status)
         assertEquals("Insufficient credits", restarted.alert.value?.detail)
     }
 
     @Test
-    fun `dismissing the banner keeps the engine suspended`() {
+    fun `a legacy suspension flag is cleared on startup`() {
+        preferences().edit().putBoolean("suspended", true).commit()
+
+        RemoteAsrHealth(context)
+
+        assertFalse(preferences().contains("suspended"))
+    }
+
+    @Test
+    fun `dismissing the banner keeps that failure kind quiet until a success`() {
         val health = RemoteAsrHealth(context)
         health.recordFailure(RemoteSttFailureKind.OutOfFunds, 402, "Insufficient credits")
 
@@ -94,20 +97,26 @@ class RemoteAsrHealthTest {
 
         assertNull(health.alert.value)
         assertNull(RemoteAsrHealth(context).alert.value)
-        assertTrue(health.isSuspended())
+        health.recordFailure(RemoteSttFailureKind.OutOfFunds, 402, "Insufficient credits")
+        assertNull(health.alert.value)
+
+        health.recordSuccess()
+        health.recordFailure(RemoteSttFailureKind.OutOfFunds, 402, "Insufficient credits")
+        assertEquals(RemoteSttFailureKind.OutOfFunds, health.alert.value?.kind)
     }
 
     @Test
-    fun `retrying remote clears the suspension and the banner`() {
+    fun `retrying remote clears the failure count and the banner`() {
         val health = RemoteAsrHealth(context)
-        health.recordFailure(RemoteSttFailureKind.OutOfFunds, 402, "Insufficient credits")
+        health.recordFailure(RemoteSttFailureKind.Network, null, "could not reach OpenRouter")
+        health.recordFailure(RemoteSttFailureKind.Network, null, "could not reach OpenRouter")
 
         health.resumeRemote()
 
-        assertFalse(health.isSuspended())
         assertNull(health.alert.value)
-        assertFalse(RemoteAsrHealth(context).isSuspended())
         assertNull(RemoteAsrHealth(context).alert.value)
+        health.recordFailure(RemoteSttFailureKind.Network, null, "could not reach OpenRouter")
+        assertNull(health.alert.value)
     }
 
     private fun preferences() = context.getSharedPreferences("POCKETCASTS_REMOTE_ASR", Context.MODE_PRIVATE)

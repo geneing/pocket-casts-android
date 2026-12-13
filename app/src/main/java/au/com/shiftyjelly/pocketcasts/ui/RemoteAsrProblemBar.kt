@@ -26,8 +26,9 @@ import au.com.shiftyjelly.pocketcasts.localization.R as LR
  * shown in a toast they already missed.
  *
  * It says which kind of failure it was, because "the model is gone" and "the account is empty" need
- * different fixes. [onRetry] is what brings the remote engine back after it was suspended; until then
- * the on-device engine keeps making transcripts.
+ * different fixes. The engine is never suspended — every episode is offered to it first — so
+ * [onRetry] only clears the failure count and this bar; [onDismiss] hides it until a request
+ * succeeds again.
  */
 @Composable
 fun RemoteAsrProblemBar(

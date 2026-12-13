@@ -70,6 +70,16 @@ abstract class AsrQueueDao {
     abstract suspend fun markFailure(episodeUuid: String, nextAttemptAt: Long, error: String?)
 
     /**
+     * Parks a row until [nextAttemptAt] without counting an attempt: waiting for a download or
+     * an unmetered network is not a recognition failure, and the attempt count is the remote
+     * budget the generator spends per episode.
+     */
+    @Query(
+        "UPDATE episode_asr_queue SET next_attempt_at = :nextAttemptAt, last_error = :error WHERE episode_uuid IS :episodeUuid",
+    )
+    abstract suspend fun defer(episodeUuid: String, nextAttemptAt: Long, error: String?)
+
+    /**
      * Makes a row that is parked waiting for its audio due now, and only such a row.
      *
      * The park's own retry time is only a safety net for a download that never finishes; the

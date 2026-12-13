@@ -2,9 +2,7 @@ package au.com.shiftyjelly.pocketcasts.repositories.ads.text
 
 import android.content.Context
 import au.com.shiftyjelly.pocketcasts.repositories.ads.text.parakeet.ParakeetEpisodeTranscriber
-import au.com.shiftyjelly.pocketcasts.repositories.ads.text.remote.RemoteAsrHealth
 import au.com.shiftyjelly.pocketcasts.repositories.ads.text.remote.RemoteEpisodeTranscriber
-import au.com.shiftyjelly.pocketcasts.repositories.ads.text.remote.RemoteSttFailureKind
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.Feature
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.FeatureFlag
 import au.com.shiftyjelly.pocketcasts.utils.featureflag.ModifiableFeatureProvider
@@ -32,7 +30,6 @@ class SelectingEpisodeTranscriberTest {
     private val context: Context = RuntimeEnvironment.getApplication()
     private val parakeet = mock<ParakeetEpisodeTranscriber>()
     private val remote = mock<RemoteEpisodeTranscriber>()
-    private lateinit var health: RemoteAsrHealth
     private lateinit var provider: FakeProvider
 
     @Before
@@ -45,7 +42,6 @@ class SelectingEpisodeTranscriberTest {
         whenever(parakeet.isAvailable()) doReturn true
         whenever(remote.version) doReturn REMOTE_VERSION
         whenever(remote.isAvailable()) doReturn true
-        health = RemoteAsrHealth(context)
     }
 
     @After
@@ -64,25 +60,30 @@ class SelectingEpisodeTranscriberTest {
     }
 
     @Test
-    fun `a suspended remote engine falls back to the device engine`() {
+    fun `the remote engine is asked for every pass while the flag is on`() = runTest {
         provider.setEnabled(Feature.REMOTE_TRANSCRIPTION, true)
-        health.recordFailure(RemoteSttFailureKind.ModelUnavailable, 404, "No endpoints found for model")
+        whenever(remote.transcribe(any(), any(), any())) doReturn TranscriptResult.Success(emptyList(), REMOTE_VERSION)
 
         val transcriber = transcriber()
 
-        assertFalse(transcriber.isRemoteActive())
-        assertTrue(transcriber.isRemoteSuspended())
-        assertEquals(ON_DEVICE_VERSION, transcriber.version)
+        assertTrue(transcriber.isRemoteActive())
+        assertEquals(REMOTE_VERSION, transcriber.version)
+        transcriber.transcribe(request())
+        verifyBlocking(remote) { transcribe(any(), any(), any()) }
+        verifyBlocking(parakeet, never()) { transcribe(any(), any(), any()) }
     }
 
     @Test
-    fun `a suspended remote engine is not asked for another pass`() = runTest {
+    fun `transcribeOnDevice always uses the device engine and its version`() = runTest {
         provider.setEnabled(Feature.REMOTE_TRANSCRIPTION, true)
-        health.recordFailure(RemoteSttFailureKind.OutOfFunds, 402, "Insufficient credits")
         whenever(parakeet.transcribe(any(), any(), any())) doReturn TranscriptResult.Failed("on device failed too")
+        whenever(parakeet.availability(any())) doReturn TranscriptAvailability.Ready
 
-        transcriber().transcribe(request())
+        val transcriber = transcriber()
 
+        assertEquals(ON_DEVICE_VERSION, transcriber.onDeviceVersion)
+        assertEquals(TranscriptAvailability.Ready, transcriber.availabilityOnDevice("en"))
+        transcriber.transcribeOnDevice(request())
         verifyBlocking(parakeet) { transcribe(any(), any(), any()) }
         verifyBlocking(remote, never()) { transcribe(any(), any(), any()) }
     }
@@ -108,7 +109,7 @@ class SelectingEpisodeTranscriberTest {
         assertEquals(ON_DEVICE_VERSION, transcriber.version)
     }
 
-    private fun transcriber() = SelectingEpisodeTranscriber(parakeet, remote, health)
+    private fun transcriber() = SelectingEpisodeTranscriber(parakeet, remote)
 
     private fun request() = TranscriptRequest(
         episodeUuid = "episode",

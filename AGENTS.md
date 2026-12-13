@@ -482,16 +482,27 @@ downstream — the queue, the WebVTT store, ad detection, the transcript tab —
 - Failures are classified, not flattened: `RemoteSttClient` files every refusal as `ModelUnavailable`,
   `OutOfFunds`, `Network` or `Api` (with the HTTP status), reading the provider's message first because
   a retired model has answered 404 "No endpoints found" and an empty account a 402, a 402-like message
-  inside a 200, or a bare 400. `RemoteAsrHealth` suspends the remote engine on the first failure for
-  the two kinds no retry can fix, and after two in a row for the other two; one success resets the
-  count. Suspension and the alert live in `POCKETCASTS_REMOTE_ASR` prefs, so a background failure is
-  still shown on the next launch and survives a restart, and it is only lifted by "Retry remote" in
-  the bar; "Dismiss" hides the bar and leaves the on-device engine running the queue.
-- While suspended, `SelectingEpisodeTranscriber` reports Parakeet's `version`, so the transcripts it
-  makes are on-device transcripts and are not reset by the next remote pass that would not match them.
-  A remote pass that fails as the suspension trips finishes on the device in the same worker run
-  (`OnDeviceTranscriptGenerator` resets the episode's analysis first, then re-enters the pass with
-  `allowRemoteFallback = false`). The engine that wrote stored cues is recorded in an `.engine`
+  inside a 200, or a bare 400. `RemoteAsrHealth` raises its alert on the first failure for the two
+  kinds no retry can fix, and after two in a row for the other two; one success resets the count.
+  Nothing is ever suspended: failures are handled per episode (next point), so the next episode is
+  always offered to the API again. The alert lives in `POCKETCASTS_REMOTE_ASR` prefs, so a background
+  failure is still shown on the next launch and survives a restart; "Retry remote" in the bar clears
+  the count and the alert, and "Dismiss" only hides the bar — neither gates the engine. A legacy
+  persisted `suspended` flag from older builds is deleted on startup.
+- Every episode gets its own remote attempts. `OnDeviceTranscriptGenerator` counts them on the
+  episode's queue row (`attempts`, incremented by `markFailure` only — deferrals for audio or a
+  metered network use `AsrQueueDao.defer` and do not count): below
+  `MAX_REMOTE_ATTEMPTS_PER_EPISODE` (3) a failed remote pass is an ordinary retry with the usual
+  15-minute delay and the worker moves on to the next episode; at the limit the episode alone
+  falls back to Parakeet in the same worker run — the generator resets its analysis first, writes
+  a `.remote-exhausted` sidecar, then re-enters the pass with `allowRemoteFallback = false`, which
+  recognises through `SelectingEpisodeTranscriber.transcribeOnDevice` and stamps
+  `onDeviceVersion`, so the fallback transcript is a Parakeet transcript. The sidecar is what
+  makes the fallback durable: the reset zeroes the row's attempts, so without it the next worker
+  run would offer the episode to the API again and discard the device cues. Later runs read the
+  sidecar and stay on the device, resuming the Parakeet pass; deleting the transcript (an
+  audio-change reset) deletes the sidecar too, so new audio earns a fresh remote budget. The
+  engine that wrote stored cues is recorded in an `.engine`
   sidecar beside `.audio`; a pass by a different engine resets the analysis instead of resuming over
   another engine's cues, which is the same rule a dev-toggle flip needs.
 - The bar is `RemoteAsrProblemBar` in `MainActivity`'s bottom container (the slot above the bottom
