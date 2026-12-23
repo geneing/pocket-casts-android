@@ -4,10 +4,12 @@ import androidx.lifecycle.MutableLiveData
 import au.com.shiftyjelly.pocketcasts.analytics.SourceView
 import au.com.shiftyjelly.pocketcasts.analytics.testing.TestEventSink
 import au.com.shiftyjelly.pocketcasts.models.entity.PodcastEpisode
+import au.com.shiftyjelly.pocketcasts.repositories.ads.text.AdAnalysisQueue
 import au.com.shiftyjelly.pocketcasts.repositories.download.DownloadProgressCache
 import au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackManager
 import au.com.shiftyjelly.pocketcasts.repositories.playback.PlaybackState
 import au.com.shiftyjelly.pocketcasts.repositories.playback.UpNextQueue
+import au.com.shiftyjelly.pocketcasts.repositories.transcript.TranscriptManager
 import au.com.shiftyjelly.pocketcasts.sharedtest.MainCoroutineRule
 import com.automattic.eventhorizon.EpisodeRemovedFromUpNextUndoneEvent
 import com.automattic.eventhorizon.EventHorizon
@@ -64,7 +66,12 @@ class EpisodeFragmentViewModelTest {
             downloadProgressCache = downloadProgressCache,
             showNotesManager = mock(),
             eventHorizon = EventHorizon(eventSink),
-            transcriptManager = mock(),
+            transcriptManager = mock<TranscriptManager> {
+                on { observeIsTranscriptAvailable(any()) } doReturn MutableStateFlow(false)
+            },
+            adAnalysisQueue = mock<AdAnalysisQueue> {
+                on { observeIsAnalysisPending(any()) } doReturn MutableStateFlow(false)
+            },
         )
         viewModel.setup(
             episodeUuid = episode.uuid,

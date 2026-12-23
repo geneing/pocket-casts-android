@@ -9,6 +9,7 @@ import au.com.shiftyjelly.pocketcasts.models.entity.UpNextChange
 import au.com.shiftyjelly.pocketcasts.preferences.Settings
 import au.com.shiftyjelly.pocketcasts.preferences.UserSetting
 import au.com.shiftyjelly.pocketcasts.preferences.model.AutoPlaySource
+import au.com.shiftyjelly.pocketcasts.repositories.ads.text.AdAnalysisQueue
 import au.com.shiftyjelly.pocketcasts.repositories.sync.SyncManager
 import com.squareup.moshi.Moshi
 import java.util.Date
@@ -53,6 +54,7 @@ class UpNextQueueImplInsertAtTest {
             episodeManager = mock(),
             syncManager = syncManager,
             downloadQueue = mock(),
+            adAnalysisQueue = mock<AdAnalysisQueue>(),
             application = context,
         )
     }
