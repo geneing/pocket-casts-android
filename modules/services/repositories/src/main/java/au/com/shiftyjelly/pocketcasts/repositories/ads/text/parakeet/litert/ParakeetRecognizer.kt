@@ -291,9 +291,13 @@ internal class ParakeetRecognizer(
 
     override fun close() {
         runCatching { decoder.close() }
+            .onFailure { Timber.tag(ParakeetStats.TAG).w(it, "Closing the decoder failed") }
         runCatching { encoder.close() }
+            .onFailure { Timber.tag(ParakeetStats.TAG).w(it, "Closing the encoder failed") }
         runCatching { mel.close() }
+            .onFailure { Timber.tag(ParakeetStats.TAG).w(it, "Closing the mel graph failed") }
         runCatching { environment.close() }
+            .onFailure { Timber.tag(ParakeetStats.TAG).w(it, "Closing the LiteRT environment failed") }
     }
 
     /** The first maximum, so a tie resolves the same way as the reference runner's argmax. */

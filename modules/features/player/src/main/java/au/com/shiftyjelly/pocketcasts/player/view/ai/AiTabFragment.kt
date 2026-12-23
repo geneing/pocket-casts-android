@@ -299,6 +299,7 @@ private fun ErrorLine(error: AiTabError) {
     )
 }
 
+@Suppress("DEPRECATION")
 @Composable
 private fun InputBar(
     input: String,

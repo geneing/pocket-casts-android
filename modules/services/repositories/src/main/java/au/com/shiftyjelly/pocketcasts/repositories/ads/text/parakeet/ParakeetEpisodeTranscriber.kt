@@ -160,7 +160,10 @@ class ParakeetEpisodeTranscriber @Inject constructor(
                 try {
                     transcribeAudio(request, language, local, download, onPartialCues)
                 } finally {
-                    if (temporary) runCatching { local.delete() }
+                    if (temporary) {
+                        runCatching { local.delete() }
+                            .onFailure { LogBuffer.e(ParakeetStats.TAG, it, "Could not delete the temporary stream audio") }
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -316,6 +319,7 @@ class ParakeetEpisodeTranscriber @Inject constructor(
                     // Closing releases the native session; the flush above has already run, so the
                     // snapshot taken next includes its words.
                     runCatching { recognizer.close() }
+                        .onFailure { LogBuffer.e(ParakeetStats.TAG, it, "Closing the recognizer failed") }
                     progress.trySend(snapshotCues())
                     progress.close()
                     writer.join()
@@ -390,7 +394,10 @@ class ParakeetEpisodeTranscriber @Inject constructor(
         }
         val cutoff = System.currentTimeMillis() - STALE_STREAM_MS
         directory.listFiles()?.forEach { file ->
-            if (file.lastModified() < cutoff) runCatching { file.delete() }
+            if (file.lastModified() < cutoff) {
+                runCatching { file.delete() }
+                    .onFailure { LogBuffer.e(ParakeetStats.TAG, it, "Could not delete stale stream audio") }
+            }
         }
         val target = File(directory, "$episodeUuid.audio")
         val startedAt = System.currentTimeMillis()

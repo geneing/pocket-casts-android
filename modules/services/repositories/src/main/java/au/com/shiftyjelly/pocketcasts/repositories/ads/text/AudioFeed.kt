@@ -80,6 +80,7 @@ internal object AudioFeed {
             )
         } finally {
             runCatching { extractor.release() }
+                .onFailure { Timber.tag(ParakeetStats.TAG).w(it, "Releasing the extractor failed") }
         }
     }
 

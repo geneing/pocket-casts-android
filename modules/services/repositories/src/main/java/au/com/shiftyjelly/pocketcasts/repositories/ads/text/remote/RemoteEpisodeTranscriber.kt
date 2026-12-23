@@ -258,6 +258,7 @@ class RemoteEpisodeTranscriber @Inject constructor(
                     if (prepared == null) break
                     if (prepared.audioMs <= 0L) {
                         runCatching { prepared.file.delete() }
+                            .onFailure { LogBuffer.e(TAG, it, "Could not delete the empty chunk") }
                         break
                     }
 
@@ -265,6 +266,7 @@ class RemoteEpisodeTranscriber @Inject constructor(
                     // kill during the upload leaves nothing behind.
                     val audio = prepared.file.readBytes()
                     runCatching { prepared.file.delete() }
+                        .onFailure { LogBuffer.e(TAG, it, "Could not delete the uploaded chunk") }
                     val prepareMs = SystemClock.elapsedRealtime() - prepareStartedAt
                     if (prepared.copied) copyTotalMs += prepareMs else encodeTotalMs += prepareMs
                     upload(
@@ -288,6 +290,7 @@ class RemoteEpisodeTranscriber @Inject constructor(
             }
         } finally {
             runCatching { chunk.delete() }
+                .onFailure { LogBuffer.e(TAG, it, "Could not delete the chunk file") }
         }
 
         val wallMs = SystemClock.elapsedRealtime() - passStartedAt

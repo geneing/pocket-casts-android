@@ -203,13 +203,23 @@ internal object AacChunks {
         } catch (e: Exception) {
             LogBuffer.e(LOG_TAG, e, "Could not encode ${file.name} from ${fromMs}ms as AAC")
             runCatching { target.delete() }
+                .onFailure { LogBuffer.e(LOG_TAG, it, "Could not delete the failed AAC chunk") }
             return null
         } finally {
-            if (muxerStarted) runCatching { muxer?.stop() }
+            if (muxerStarted) {
+                runCatching { muxer?.stop() }
+                    .onFailure { LogBuffer.e(LOG_TAG, it, "Stopping the muxer failed") }
+            }
             runCatching { muxer?.release() }
+                .onFailure { LogBuffer.e(LOG_TAG, it, "Releasing the muxer failed") }
             runCatching { codec?.stop() }
+                .onFailure { LogBuffer.e(LOG_TAG, it, "Stopping the codec failed") }
             runCatching { codec?.release() }
-            if (muxerStarted.not()) runCatching { target.delete() }
+                .onFailure { LogBuffer.e(LOG_TAG, it, "Releasing the codec failed") }
+            if (muxerStarted.not()) {
+                runCatching { target.delete() }
+                    .onFailure { LogBuffer.e(LOG_TAG, it, "Could not delete the unstarted AAC chunk") }
+            }
         }
     }
 

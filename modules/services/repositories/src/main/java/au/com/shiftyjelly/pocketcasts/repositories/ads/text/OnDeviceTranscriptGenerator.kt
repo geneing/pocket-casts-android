@@ -93,7 +93,7 @@ class OnDeviceTranscriptGenerator @Inject constructor(
                     writeGuard.ifCurrent(episodeUuid, startingGeneration) {
                         queue.failAsr(episodeUuid, "crashed: ${e.javaClass.simpleName}: ${e.message}", ASR_RETRY_DELAY_MS)
                     }
-                }
+                }.onFailure { LogBuffer.e(TAG, it, "Recording the crashed recognition failed") }
                 return@withLock AsrOutcome.Retry
             }
             if (outcome != AsrOutcome.RemoteFallback) break

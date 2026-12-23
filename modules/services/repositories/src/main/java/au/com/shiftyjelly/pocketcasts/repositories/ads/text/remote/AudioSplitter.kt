@@ -196,7 +196,9 @@ private class Mp4Remux(private val file: File) : AudioSplitter {
             )
         } finally {
             runCatching { muxer?.release() }
+                .onFailure { LogBuffer.e(LOG_TAG, it, "Releasing the muxer failed") }
             runCatching { extractor.release() }
+                .onFailure { LogBuffer.e(LOG_TAG, it, "Releasing the extractor failed") }
         }
     }
 
@@ -236,6 +238,7 @@ private class Mp4Remux(private val file: File) : AudioSplitter {
                 return null
             } finally {
                 runCatching { extractor.release() }
+                    .onFailure { LogBuffer.e(LOG_TAG, it, "Releasing the extractor failed") }
             }
         }
     }

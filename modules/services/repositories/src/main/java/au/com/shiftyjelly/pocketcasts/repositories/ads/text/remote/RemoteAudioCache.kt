@@ -1,6 +1,7 @@
 package au.com.shiftyjelly.pocketcasts.repositories.ads.text.remote
 
 import android.content.Context
+import au.com.shiftyjelly.pocketcasts.utils.log.LogBuffer
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
@@ -30,7 +31,10 @@ class RemoteAudioCache @Inject constructor(
     fun deleteFor(episodeUuid: String) {
         val prefix = "$episodeUuid."
         directory().listFiles()?.forEach { file ->
-            if (file.name.startsWith(prefix)) runCatching { file.delete() }
+            if (file.name.startsWith(prefix)) {
+                runCatching { file.delete() }
+                    .onFailure { LogBuffer.e("RemoteAsr", it, "Could not delete superseded audio file") }
+            }
         }
     }
 

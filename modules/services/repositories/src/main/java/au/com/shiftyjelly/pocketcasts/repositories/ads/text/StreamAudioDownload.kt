@@ -37,6 +37,7 @@ internal fun downloadAudioStream(
     } catch (e: IOException) {
         LogBuffer.e(TAG, e, "Could not fetch stream audio from $url")
         runCatching { target.delete() }
+            .onFailure { LogBuffer.e(TAG, it, "Could not delete the partial stream audio") }
         null
     }
 }

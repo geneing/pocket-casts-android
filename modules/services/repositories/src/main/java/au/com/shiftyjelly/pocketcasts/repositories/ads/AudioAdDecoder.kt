@@ -230,7 +230,9 @@ internal object AudioAdDecoder {
             )
         } finally {
             runCatching { codec.stop() }
+                .onFailure { Timber.tag(TAG).w(it, "Stopping the codec failed") }
             runCatching { codec.release() }
+                .onFailure { Timber.tag(TAG).w(it, "Releasing the codec failed") }
         }
     }
 

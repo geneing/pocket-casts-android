@@ -69,6 +69,7 @@ class AudioAdAnalyzer @Inject constructor(
         analysisJob = scope.launch(Dispatchers.IO.limitedParallelism(1)) {
             // Let the cancelled pass release the mutex before the new one starts.
             runCatching { previous?.join() }
+                .onFailure { Timber.tag(TAG).w(it, "Waiting for the previous analysis pass failed") }
             mutex.withLock { runAnalysis(episodeUuid) }
         }
     }
@@ -160,7 +161,9 @@ class AudioAdAnalyzer @Inject constructor(
             Timber.tag(TAG).w(e, "Ad analysis failed for $episodeUuid")
         } finally {
             runCatching { extractor.release() }
+                .onFailure { Timber.tag(TAG).w(it, "Releasing the audio extractor failed") }
             runCatching { source?.close() }
+                .onFailure { Timber.tag(TAG).w(it, "Closing the audio source failed") }
             Timber.tag(TAG).d(
                 "Closed decoder for %s at %dms, %d frames buffered",
                 episodeUuid,
@@ -273,7 +276,9 @@ class AudioAdAnalyzer @Inject constructor(
         } catch (e: Exception) {
             Timber.tag(TAG).d(e, "Couldn't open audio for ad analysis of ${episode.uuid}")
             runCatching { extractor.release() }
+                .onFailure { Timber.tag(TAG).w(it, "Releasing the audio extractor failed") }
             runCatching { source?.close() }
+                .onFailure { Timber.tag(TAG).w(it, "Closing the audio source failed") }
             return null
         }
     }
