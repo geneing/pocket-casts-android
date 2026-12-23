@@ -139,7 +139,7 @@
     <string name="episode_chat_shelf_title">Ask about this episode</string>
     <string name="episode_chat_beta_badge">Beta</string>
     <string name="episode_chat_needs_transcript_message">Ask about this episode needs a transcript. This episode doesn’t have one.</string>
-    <string name="episode_chat_tooltip_body">Ask it anything. It was listening too.</string>
+    <string name="episode_chat_tooltip_ask_anything">Ask about anything in this episode</string>
     <string name="transcript">Transcript</string>
     <string name="episode_description">Episode Description</string>
     <string name="unstar">Unstar</string>
@@ -334,6 +334,8 @@
     <string name="tv_up_next_empty_action_title">Add episodes</string>
     <string name="tv_starred_empty_title">No starred episodes</string>
     <string name="tv_starred_empty_subtitle">Star episodes to keep them handy, and they’ll show up here</string>
+    <string name="tv_files_empty_title">No files</string>
+    <string name="tv_files_empty_subtitle">Files you upload to Pocket Casts from your phone or the web will show up here</string>
     <string name="tv_history_empty_title">No listening history</string>
     <string name="tv_history_empty_subtitle">Episodes you play will show up here</string>
     <string name="tv_nothing_playing_title">Nothing playing</string>
@@ -733,6 +735,7 @@
     <string name="podcasts_unsubscribe_are_you_sure" translatable="false">@string/are_you_sure</string>
     <string name="podcasts_up_next" translatable="false">@string/up_next</string>
     <string name="podcasts_add_episode">Add</string>
+    <string name="podcasts_in_up_next">In Up Next</string>
     <string name="create_folder">Create folder</string>
     <string name="save_folder">Save folder</string>
     <string name="folder_name">Folder name</string>
@@ -1009,6 +1012,9 @@
     <string name="episode_short_episode">E%d</string>
     <string name="episode_added_to_up_next">Added to Up Next</string>
     <string name="episode_removed_from_up_next">Removed from Up Next</string>
+    <string name="episode_removed_from_up_next_undo">Undo</string>
+    <string name="episode_moved_to_top_of_up_next">Moved to the top of Up Next</string>
+    <string name="episode_moved_to_bottom_of_up_next">Moved to the bottom of Up Next</string>
     <string name="episode_in_up_next">In up next</string>
     <string name="episode_downloading">Downloading</string>
     <string name="remove_downloaded_file">Remove downloaded file</string>
@@ -1712,9 +1718,12 @@
     <string name="settings_manage_downloads_total">Total</string>
     <string name="settings_media_actions_prioritize_title">Prioritize your custom media actions</string>
     <string name="settings_media_actions_prioritize_subtitle">Your top actions will be available.</string>
+    <!-- %1$d is the number of actions shown in Android Auto, always more than one -->
+    <string name="settings_media_actions_prioritize_subtitle_top_count">Your top %1$d actions show in Android Auto and Android Automotive. Phone notifications show as many as fit, starting from the top.</string>
     <string name="settings_media_actions_customise">Customize media actions</string>
     <string name="settings_media_actions_show_title">Show custom media actions</string>
     <string name="settings_media_actions_show_subtitle">Show custom media actions in Android 13+ media notifications and Android Auto.</string>
+    <string name="settings_media_actions_show_subtitle_automotive">Show custom media actions in Android 13+ media notifications, Android Auto and Android Automotive.</string>
     <string name="settings_pixel_watch_title">Pixel Watch skip buttons</string>
     <string name="settings_pixel_watch_subtitle">Replace the custom skip buttons with standard next/previous track buttons that function as skip buttons, allowing compatibility with more devices.</string>
     <string name="settings_media_notification_controls">Media notification controls</string>
@@ -2019,6 +2028,7 @@
     <string name="settings_about_website">Website</string>
     <string name="settings_about_terms_of_service_available_at">Our Terms of service are available at %s</string>
     <string name="settings_about_privacy_policy_available_at">Our Privacy policy is available at %s</string>
+    <string name="settings_about_developer_info_copied" translatable="false">Copied to clipboard</string>
     <string name="settings_privacy_summary">Allowing us to collect analytics and crash reports helps us build a better app. We understand if you would prefer not to share this information.</string>
     <string name="settings_privacy_analytics">Analytics</string>
     <string name="settings_privacy_analytics_first_party">First-party analytics</string>
@@ -2968,6 +2978,13 @@
     <string name="onboarding_upgrade_billing_cycle_monthly">Monthly plan</string>
     <string name="onboarding_upgrade_billing_cycle_yearly">Yearly plan</string>
     <string name="onboarding_upgrade_save_percent">Save %1$d\%%</string>
+    <string name="onboarding_upgrade_intro_offer_badge">%1$d\%% off</string>
+    <string name="onboarding_upgrade_intro_offer_price">%1$s first year</string>
+    <string name="onboarding_upgrade_intro_offer_tag">Limited time offer</string>
+    <string name="onboarding_upgrade_intro_offer_title">%1$d\%% off Plus for\none year</string>
+    <string name="onboarding_upgrade_intro_offer_claim">Claim %1$d\%% off</string>
+    <string name="onboarding_upgrade_intro_offer_renewal">Recurring payments at %1$s after 1 year (%2$s).</string>
+    <string name="onboarding_upgrade_regular_price">Regular price %1$s</string>
     <string name="onboarding_upgrade_patron_title">Believe in what we do and wanna show your support?</string>
     <string name="onboarding_upgrade_patron_plus_features">All the features in Plus</string>
     <string name="onboarding_upgrade_patron_early_access">Early access to new features</string>

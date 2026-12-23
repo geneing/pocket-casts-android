@@ -90,6 +90,7 @@ class MainActivityViewModel
     val remoteAsrAlert: StateFlow<RemoteAsrAlert?> = remoteAsrHealth.alert
     val shouldShowStoriesModal = MutableStateFlow(false)
     var waitingForSignInToShowStories = false
+    var waitingForSignInToShowPlayback2026 = false
 
     init {
         viewModelScope.launch {

@@ -29,6 +29,7 @@ import au.com.shiftyjelly.pocketcasts.preferences.model.PodcastGridLayoutType
 import au.com.shiftyjelly.pocketcasts.preferences.model.SelectedPlaylist
 import au.com.shiftyjelly.pocketcasts.preferences.model.ShelfItem
 import au.com.shiftyjelly.pocketcasts.preferences.model.ThemeSetting
+import au.com.shiftyjelly.pocketcasts.utils.featureflag.providers.RemoteConfigFetchSettings
 import com.automattic.eventhorizon.UpNextSwipeActionType
 import com.automattic.eventhorizon.UploadedFilesSortType
 import java.time.Instant
@@ -38,7 +39,7 @@ import kotlinx.coroutines.flow.StateFlow
 import au.com.shiftyjelly.pocketcasts.images.R as IR
 import au.com.shiftyjelly.pocketcasts.localization.R as LR
 
-interface Settings {
+interface Settings : RemoteConfigFetchSettings {
 
     companion object {
         const val SERVER_MAIN_URL = BuildConfig.SERVER_MAIN_URL
@@ -236,16 +237,27 @@ interface Settings {
     ) {
         companion object {
             val All
-                get() = listOf(PlaybackSpeed, Star, MarkAsPlayed, PlayNext, Archive)
-            val items = All.associateBy { it.key }
+                get() = listOf(PlaybackSpeed, Star, MarkAsPlayed, Bookmark, PlayNext, Archive)
+            val items by lazy { All.associateBy { it.key } }
 
-            const val MAX_VISIBLE_OPTIONS = 3
+            fun maxVisibleOptions(isBookmarkEnabled: Boolean) = if (isBookmarkEnabled) 4 else 3
+
+            /** The actions to show in a media session: the top [maxVisibleOptions], skipping Bookmark when it's unavailable. */
+            fun visibleItems(
+                items: List<MediaNotificationControls>,
+                isBookmarkEnabled: Boolean,
+                canAddBookmark: Boolean,
+            ): List<MediaNotificationControls> {
+                val showBookmark = isBookmarkEnabled && canAddBookmark
+                return items.filter { it != Bookmark || showBookmark }.take(maxVisibleOptions(isBookmarkEnabled))
+            }
 
             private const val ARCHIVE_KEY = "default_media_control_archive"
             private const val MARK_AS_PLAYED_KEY = "default_media_control_mark_as_played"
             private const val PLAY_NEXT_KEY = "default_media_control_play_next_key"
             private const val PLAYBACK_SPEED_KEY = "default_media_control_playback_speed_key"
             private const val STAR_KEY = "default_media_control_star_key"
+            private const val BOOKMARK_KEY = "default_media_control_bookmark_key"
 
             fun itemForId(id: String): MediaNotificationControls? {
                 return items[id]
@@ -295,6 +307,13 @@ interface Settings {
             key = STAR_KEY,
             serverId = "star",
         )
+
+        data object Bookmark : MediaNotificationControls(
+            controlName = LR.string.add_bookmark,
+            iconRes = IR.drawable.ic_bookmark,
+            key = BOOKMARK_KEY,
+            serverId = "bookmark",
+        )
     }
 
     val currentSessionId: String
@@ -309,7 +328,7 @@ interface Settings {
     val upNextShuffle: UserSetting<Boolean>
 
     fun getVersion(): String
-    fun getVersionCode(): Int
+    override fun getVersionCode(): Int
 
     val skipForwardInSecs: UserSetting<Int>
     val skipBackInSecs: UserSetting<Int>

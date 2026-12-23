@@ -74,7 +74,7 @@ class ProfileViewModel @Inject constructor(
     internal val profileHeaderState = combine(
         signInState,
         sharingFeatureFlag,
-    ) { state, isProfileSharingEnabled ->
+    ) { state: SignInState, isProfileSharingEnabled ->
         when (state) {
             is SignInState.SignedIn -> ProfileHeaderState(
                 imageUrl = Gravatar.getUrl(state.email),
@@ -195,6 +195,14 @@ class ProfileViewModel @Inject constructor(
                 currentYear = EndOfYearManager.YEAR_TO_SYNC.value.toLong(),
             ),
         )
+    }
+
+    internal fun onPlayback2026BannerShown() {
+        eventHorizon.track(EndOfYearProfileCardShownEvent(currentYear = Playback2026.YEAR.value.toLong()))
+    }
+
+    internal fun onPlayback2026BannerClick() {
+        eventHorizon.track(EndOfYearProfileCardTappedEvent(currentYear = Playback2026.YEAR.value.toLong()))
     }
 
     internal fun onPlaybackClick() {

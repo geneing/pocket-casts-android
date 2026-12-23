@@ -11,10 +11,9 @@ import com.automattic.android.measure.reporters.SlowSlowTasksMetricsReporter
 import com.diffplug.gradle.spotless.SpotlessTask
 import com.google.devtools.ksp.gradle.KspExtension
 import com.google.devtools.ksp.gradle.KspGradleSubplugin
-import io.sentry.android.gradle.extensions.InstrumentationFeature
+import com.google.gms.googleservices.GoogleServicesTask
 import io.sentry.android.gradle.extensions.SentryPluginExtension
 import io.sentry.android.gradle.tasks.SentryCliExecTask
-import java.util.EnumSet
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmCompilerOptions
 import org.jetbrains.kotlin.gradle.plugin.KotlinBasePlugin
@@ -76,6 +75,21 @@ dependencyAnalysis {
                 // Mockito Android is incorrectly reported
                 // We need it to run instrumentation tests that mock Android classes
                 exclude("org.mockito:mockito-android")
+                // Multiplatform artifact that the plugin only sees as its Android variant
+                exclude("sh.calvin.reorderable:reorderable")
+            }
+        }
+
+        // The Hilt Gradle plugin fails the build without hilt-android, even when no code uses it directly
+        listOf(
+            ":modules:services:coroutines",
+            ":modules:services:media-noop",
+            ":modules:services:payment",
+        ).forEach { path ->
+            project(path) {
+                onUnusedDependencies {
+                    exclude("com.google.dagger:hilt-android")
+                }
             }
         }
 
@@ -210,6 +224,11 @@ subprojects {
         configure<KspExtension> {
             arg("skipPrivatePreviews", "true")
         }
+
+        // Workaround for Hilt potentially lagging behind latest Kotlin:
+        // https://github.com/google/dagger/issues/5415
+        val kotlinVersion = rootProject.libs.versions.kotlin.asProvider().get()
+        dependencies.constraints.add("ksp", "org.jetbrains.kotlin:kotlin-metadata-jvm:$kotlinVersion")
     }
 
     plugins.withId(rootProject.libs.plugins.sentry.get().pluginId) {
@@ -241,6 +260,11 @@ subprojects {
         checkAllWarnings = false
         warningsAsErrors = false
 
+        // Only useful in the IDE, on CI every outdated dependency would become a code scanning alert
+        if (System.getenv()["CI"].toBoolean()) {
+            disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
+        }
+
         checkTestSources = false
         checkGeneratedSources = false
 
@@ -257,6 +281,7 @@ subprojects {
     plugins.withType<BasePlugin>().configureEach {
         configure<CommonExtension> {
             compileSdk = project.property("compileSdkVersion") as Int
+            compileSdkMinor = project.property("compileSdkMinorVersion") as Int
 
             with(compileOptions) {
                 isCoreLibraryDesugaringEnabled = true
@@ -450,7 +475,7 @@ subprojects {
                 if (!canSignRelease) {
                     throw GradleException(
                         "The upload keystore or its credentials are missing, so this release build would not be signed. " +
-                            "Please run `bundle exec fastlane run configure_apply` to apply secrets.",
+                            "Please run `a8c-secrets decrypt` to apply secrets.",
                     )
                 }
             }
@@ -471,6 +496,47 @@ subprojects {
             lintChecks(libs.wordpress.lint)
         }
     }
+
+    plugins.withId(rootProject.libs.plugins.google.services.get().pluginId) {
+        applyReleaseGoogleServicesJson()
+    }
+}
+
+fun Project.applyReleaseGoogleServicesJson() {
+    val decryptedGoogleServicesJson = File(gradle.extra["a8cSecretsDir"] as File, "google-services.json")
+    val staleGoogleServicesJson = file("google-services.json")
+
+    if (staleGoogleServicesJson.exists()) {
+        val message = "$staleGoogleServicesJson predates the move out of the checkout. It is no longer read; delete it."
+        // CI checkouts grow one of their own whenever a job builds a base revision that predates this
+        // change, and nobody is there to delete it. Drop this branch once no supported base copies it.
+        if (gradle.extra["isCi"] == true) {
+            logger.warn(message)
+        } else {
+            throw GradleException(message)
+        }
+    }
+
+    // The google-services plugin registers the task from an `onVariants` callback that AGP fires during
+    // its own `afterEvaluate`. Configuration actions run in attachment order, so a rule attached while
+    // this script evaluates runs before the plugin's and has its value overwritten; `afterEvaluate` puts
+    // ours last.
+    afterEvaluate {
+        // `debug` and `debugProd` keep reading the files tracked under `src/`, which point at a separate Firebase project.
+        tasks.withType<GoogleServicesTask>()
+            .matching { it.name.matches(Regex("process(Release|Prototype)GoogleServices")) }
+            .configureEach {
+                googleServicesJsonFiles.set(listOf(decryptedGoogleServicesJson))
+                doFirst {
+                    if (!decryptedGoogleServicesJson.exists()) {
+                        throw GradleException(
+                            "$decryptedGoogleServicesJson is missing. " +
+                                "Please run `a8c-secrets decrypt` to apply secrets.",
+                        )
+                    }
+                }
+            }
+    }
 }
 
 fun Project.applyCommonSentryConfiguration() {
@@ -485,9 +551,7 @@ fun Project.applyCommonSentryConfiguration() {
         includeProguardMapping = shouldUploadDebugFiles
         includeSourceContext = shouldUploadDebugFiles
 
-        tracingInstrumentation {
-            features.set(EnumSet.allOf(InstrumentationFeature::class.java) - InstrumentationFeature.OKHTTP)
-        }
+        tracingInstrumentation.enabled = false
         autoInstallation.enabled = false
         includeDependenciesReport = false
         ignoredBuildTypes = setOf("debug", "debugProd", "prototype")

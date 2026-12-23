@@ -29,14 +29,12 @@ dependencies {
     api(projects.modules.services.preferences)
     api(projects.modules.services.protobuf)
 
-    implementation(libs.automattic.crashlogging)
     implementation(libs.coroutines.core)
     implementation(libs.moshi.adapters)
     implementation(libs.okHttp.logging)
     implementation(libs.retrofit.moshi)
     implementation(libs.retrofit.protobuf) { exclude(group = "com.google.protobuf", module = "protobuf-java") }
     implementation(libs.retrofit.rx2)
-    implementation(libs.rx2.android)
     implementation(libs.timber)
 
     implementation(projects.modules.services.localization)
